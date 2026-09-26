@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover"/>
+<title>PDF Generator</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+<style>
+
+/* ── Safe area / navigation bar fix ── */
+:root {
+  --safe-top:    env(safe-area-inset-top,    0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left:   env(safe-area-inset-left,   0px);
+  --safe-right:  env(safe-area-inset-right,  0px);
+}
+html {
+  padding-top:    var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+  padding-left:   var(--safe-left);
+  padding-right:  var(--safe-right);
+}
+
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Segoe UI',sans-serif;background:#f0f4f8;color:#1a202c;min-height:100vh;padding-bottom:40px}
+
+.header{background:linear-gradient(135deg,#1a365d,#2b6cb0);color:white;padding:20px 16px 16px;text-align:center}
+.header h1{font-size:20px;font-weight:700}
+.header p{font-size:12px;opacity:.8;margin-top:4px}
+
+.card{background:white;border-radius:12px;padding:16px;margin:12px;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+.card-title{font-size:13px;font-weight:700;color:#2d3748;margin-bottom:12px;text-transform:uppercase;letter-spacing:.5px;display:flex;justify-content:space-between;align-items:center}
+
+.upload-btn{display:flex;align-items:center;gap:10px;background:#ebf8ff;border:2px dashed #90cdf4;border-radius:10px;padding:14px;cursor:pointer;width:100%;margin-bottom:10px;transition:all .2s;text-align:left}
+.upload-btn.success{background:#f0fff4;border-color:#68d391}
+.upload-btn:active{opacity:.8}
+.upload-icon{font-size:28px;flex-shrink:0}
+.upload-label{font-size:14px;font-weight:600;color:#2b6cb0}
+.upload-sub{font-size:11px;color:#718096;margin-top:2px}
+.upload-file{font-size:11px;color:#38a169;font-weight:600;margin-top:2px;word-break:break-all}
+
+.col-wrap{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.col-tag{background:#ebf8ff;color:#2b6cb0;border:1px solid #90cdf4;border-radius:20px;padding:3px 10px;font-size:11px;font-weight:600}
+.col-tag.matched{background:#f0fff4;color:#276749;border-color:#68d391}
+
+.action-btn{width:100%;padding:15px;border:none;border-radius:12px;font-size:15px;font-weight:700;cursor:pointer;margin-top:8px}
+.action-btn.blue{background:linear-gradient(135deg,#2b6cb0,#1a365d);color:white}
+.action-btn.green{background:linear-gradient(135deg,#276749,#38a169);color:white}
+.action-btn.orange{background:linear-gradient(135deg,#c05621,#dd6b20);color:white}
+.action-btn:disabled{background:#a0aec0;cursor:not-allowed}
+
+.info{font-size:12px;color:#718096;margin-bottom:10px}
+.info.ready{color:#276749;font-weight:600}
+.error-box{background:#fff5f5;border:1px solid #feb2b2;border-radius:8px;padding:12px;margin:0 12px 12px;font-size:12px;color:#c53030;display:none}
+.session-banner{background:#fffbeb;border:1px solid #f6e05e;border-radius:8px;padding:10px 12px;margin:0 12px 8px;font-size:12px;color:#744210;display:none}
+
+.wipe-btn{background:#fff5f5;color:#c53030;border:1px solid #feb2b2;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer}
+
+/* ── Preview Modal ── */
+.modal-overlay{
+  display:none;
+  position:fixed;
+  inset:0;
+  background:rgba(0,0,0,.85);
+  z-index:1000;
+  flex-direction:column;
+}
+.modal-overlay.open{display:flex}
+
+.modal-bar{
+  background:#1a365d;
+  color:white;
+  padding:12px 16px;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  flex-shrink:0;
+  gap:8px;
+}
+.modal-bar .title{font-size:13px;font-weight:700;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.modal-actions{display:flex;gap:6px;flex-shrink:0}
+.m-btn{padding:8px 12px;border:none;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}
+.m-btn.print{background:#48bb78;color:white}
+.m-btn.close{background:#e53e3e;color:white}
+.m-btn.single{background:#dd6b20;color:white}
+
+.modal-frame{
+  flex:1;
+  overflow-y:auto;
+  background:#525659;
+  padding:16px;
+}
+
+/* Each page in the preview */
+.doc-page{
+  background:white;
+  width:210mm;
+  min-height:297mm;
+  margin:0 auto 16px;
+  padding:15mm 20mm;
+  box-shadow:0 4px 20px rgba(0,0,0,.4);
+  font-family:'Times New Roman',serif;
+  font-size:12pt;
+  line-height:1.5;
+  position:relative;
+  page-break-after:always;
+}
+.doc-page:last-child{page-break-after:auto;margin-bottom:0}
+.page-label{
+  position:absolute;
+  top:-28px;
+  left:0;
+  color:#ccc;
+  font-size:11px;
+  font-family:sans-serif;
+}
+.doc-page table{width:100%;border-collapse:collapse}
+.doc-page img{max-width:100%}
+.doc-page *{max-width:100%}
+
+/* ── Print — only pages, nothing else ── */
+@media print{
+  body > *{display:none !important}
+  .modal-overlay{
+    display:block !important;
+    position:static !important;
+    background:none !important;
+  }
+  .modal-bar{display:none !important}
+  .modal-frame{
+    padding:0 !important;
+    background:none !important;
+    overflow:visible !important;
+  }
+  .doc-page{
+    box-shadow:none !important;
+    margin:0 !important;
+    padding:15mm !important;
+    width:100% !important;
+    min-height:unset !important;
+    page-break-after:always;
+  }
+  .page-label{display:none !important}
+}
+
+/* ── Responsive / Large Screen ── */
+
+/* Tablet: 600px+ */
+@media (min-width: 600px) {
+  .header { padding: 24px 32px 20px; }
+  .header h1 { font-size: 26px; }
+  .card { margin: 16px 24px; padding: 20px; }
+  .action-btn { font-size: 16px; padding: 18px; }
+  .upload-label { font-size: 16px; }
+  .upload-icon { font-size: 34px; }
+  table.results { font-size: 14px; }
+  table.results th, table.results td { padding: 12px 14px; }
+  .doc-page { width: 90%; max-width: 794px; }
+}
+
+/* Large tablet / Chromebook / Foldable unfolded: 900px+ */
+@media (min-width: 900px) {
+  body { max-width: 960px; margin: 0 auto; }
+  .header { border-radius: 0 0 16px 16px; }
+  .card { margin: 16px 32px; }
+
+  /* Two column layout for upload section */
+  .upload-section-inner {
+    display: flex;
+    gap: 16px;
+  }
+  .upload-section-inner .upload-btn {
+    flex: 1;
+    margin-bottom: 0;
+  }
+
+  /* Wider modal pages */
+  .doc-page {
+    width: 794px;
+    margin: 0 auto 20px;
+  }
+
+  /* Bigger action buttons */
+  .action-btn { font-size: 17px; padding: 20px; border-radius: 14px; }
+
+  /* Table font */
+  table.results { font-size: 15px; }
+}
+
+/* Landscape phone / small tablet: 600px+ height constrained */
+@media (min-width: 600px) and (max-height: 500px) {
+  .header { padding: 12px 24px; }
+  .header h1 { font-size: 18px; }
+  .header p { display: none; }
+  .card { margin: 8px 16px; padding: 12px; }
+}
+
+/* Foldable inner screen (Galaxy Z Fold etc) ~673px wide */
+@media (min-width: 600px) and (max-width: 900px) {
+  .card { margin: 12px 20px; }
+  .doc-page { width: 95%; }
+}
+
+/* Desktop / Chromebook 1200px+ */
+@media (min-width: 1200px) {
+  body { max-width: 1100px; }
+  .card { margin: 16px 40px; }
+  .modal-frame { padding: 32px; }
+  .doc-page { width: 794px; }
+}
+
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>📄 PDF Generator</h1>
+  <p>Excel + Word Template → Bulk PDF</p>
+</div>
+
+<div class="session-banner" id="sessionBanner">
+  📂 Previous session restored.
+</div>
+
+<!-- Upload -->
+<div class="card">
+  <div class="card-title">📁 Upload Files</div>
+  <div class="upload-section-inner"><button class="upload-btn" id="excelBtn" onclick="pickExcel()">
+    <span class="upload-icon">📊</span>
+    <div>
+      <div class="upload-label">Select Excel File</div>
+      <div class="upload-sub">.xlsx / .xls — your data rows</div>
+      <div class="upload-file" id="excelName">No file selected</div>
+    </div>
+  </button>
+  <button class="upload-btn" id="wordBtn" onclick="pickWord()">
+    <span class="upload-icon">📝</span>
+    <div>
+      <div class="upload-label">Select Word Template</div>
+      <div class="upload-sub">.docx — use {ColumnName} placeholders</div>
+      <div class="upload-file" id="wordName">No file selected</div>
+    </div>
+  </button>
+</div><!-- /upload-section-inner -->
+
+<!-- Columns -->
+<div class="card" id="colCard" style="display:none">
+  <div class="card-title">🔍 Columns Detected</div>
+  <div style="font-size:11px;color:#718096;margin-bottom:8px">
+    <span style="color:#276749">●</span> Green = matched &nbsp;
+    <span style="color:#2b6cb0">●</span> Blue = not in template
+  </div>
+  <div class="col-wrap" id="colTags"></div>
+  <div style="margin-top:8px;font-size:11px;color:#4a5568" id="matchInfo"></div>
+</div>
+
+<!-- Actions -->
+<div class="card">
+  <div class="card-title">
+    ⚡ Actions
+    <button class="wipe-btn" onclick="confirmWipe()">🗑 Wipe All</button>
+  </div>
+  <div class="info" id="readyInfo">Upload both files to begin.</div>
+
+  <!-- Single row preview -->
+  <div id="singleSection" style="display:none;margin-bottom:12px">
+    <div style="font-size:12px;color:#4a5568;margin-bottom:6px;font-weight:600">
+      Preview single row:
+    </div>
+    <select id="rowSelect" style="width:100%;padding:10px;border-radius:8px;border:1px solid #e2e8f0;font-size:13px;margin-bottom:8px"></select>
+    <button class="action-btn orange" onclick="previewSingle()">
+      👁 Preview This Row
+    </button>
+  </div>
+
+  <hr style="border:none;border-top:1px solid #e2e8f0;margin:12px 0"/>
+
+  <!-- Apply all -->
+  <button class="action-btn blue" id="applyAllBtn" disabled onclick="applyAll()">
+    📋 Apply All Rows (Preview All Pages)
+  </button>
+  <div style="font-size:11px;color:#718096;margin-top:6px;text-align:center">
+    Loads all rows as pages → then Print → Save as PDF
+  </div>
+</div>
+
+<div class="error-box" id="errorBox"></div>
+
+<!-- Preview Modal -->
+<div class="modal-overlay" id="previewModal">
+  <div class="modal-bar">
+    <span class="title" id="modalTitle">Document Preview</span>
+    <div class="modal-actions">
+      <button class="m-btn print" onclick="printAll()">🖨 Print / Save PDF</button>
+      <button class="m-btn close" onclick="closeModal()">✕</button>
+    </div>
+  </div>
+  <div class="modal-frame" id="modalFrame"></div>
+</div>
+
+<script>
+// ── State ──
+let excelData     = [];
+let excelColumns  = [];
+let wordHtml      = '';
+let wordStyleHtml = '';
+
+const KEY_EXCEL_NAME = 'ig_excel_name';
+const KEY_EXCEL_B64  = 'ig_excel_b64';
+const KEY_WORD_NAME  = 'ig_word_name';
+const KEY_WORD_B64   = 'ig_word_b64';
+const KEY_KEY_COL    = 'ig_keycol';
+
+window.onload = restoreSession;
+
+// ── Pickers ──
+function pickExcel(){ if(typeof AppBridge!=='undefined') AppBridge.pickExcelFile(); }
+function pickWord() { if(typeof AppBridge!=='undefined') AppBridge.pickWordFile();  }
+
+function onExcelFilePicked(uri) {
+  document.getElementById('excelName').textContent = 'Reading...';
+  try {
+    const b64 = AppBridge.readFileAsBase64(uri);
+    if(b64.startsWith('ERROR:')) throw new Error(b64);
+    parseExcel(b64, decodeURIComponent(uri.split('/').pop()));
+  } catch(e){ showError('Excel: '+e.message); }
+}
+
+function onWordFilePicked(uri) {
+  document.getElementById('wordName').textContent = 'Reading...';
+  try {
+    const b64 = AppBridge.readFileAsBase64(uri);
+    if(b64.startsWith('ERROR:')) throw new Error(b64);
+    parseWord(b64, decodeURIComponent(uri.split('/').pop()));
+  } catch(e){ showError('Word: '+e.message); }
+}
+
+// ── Parse Excel ──
+function parseExcel(b64, fname) {
+  try {
+    const bytes = Uint8Array.from(atob(b64), c=>c.charCodeAt(0));
+    const wb    = XLSX.read(bytes, {type:'array'});
+    const ws    = wb.Sheets[wb.SheetNames[0]];
+    excelData   = XLSX.utils.sheet_to_json(ws, {defval:''});
+    excelColumns = excelData.length ? Object.keys(excelData[0]) : [];
+    document.getElementById('excelName').textContent =
+      `✓ ${fname} — ${excelData.length} rows`;
+    document.getElementById('excelBtn').classList.add('success');
+    localStorage.setItem(KEY_EXCEL_NAME, fname);
+    localStorage.setItem(KEY_EXCEL_B64, b64);
+    if(excelColumns[0]) localStorage.setItem(KEY_KEY_COL, excelColumns[0]);
+    updateColPreview();
+    checkReady();
+  } catch(e){ showError('Excel parse: '+e.message); }
+}
+
+// ── Parse Word ──
+function parseWord(b64, fname) {
+  const bytes = Uint8Array.from(atob(b64), c=>c.charCodeAt(0)).buffer;
+  const opts = {
+    includeDefaultStyleMap: false,
+    styleMap: ['b => b','i => i','u => u','strike => s'],
+    convertImage: mammoth.images.imgElement(function(image) {
+      return image.read('base64').then(function(d) {
+        return { src:'data:'+image.contentType+';base64,'+d, style:'max-width:100%' };
+      });
+    })
+  };
+
+  mammoth.convertToHtml({arrayBuffer: bytes}, opts).then(result => {
+    return JSZip.loadAsync(bytes).then(zip => {
+      const p1 = zip.file('word/document.xml')
+        ? zip.file('word/document.xml').async('text') : Promise.resolve('');
+      return p1.then(docXml => {
+        wordStyleHtml = buildStyleTag(docXml);
+        // Strip Word auto-thumbnail (first standalone image before any table/text)
+        let html = result.value;
+        html = html.replace(/^(\s*<p>\s*<img[^>]*>\s*<\/p>\s*)+/, '');
+        wordHtml = html;
+        document.getElementById('wordName').textContent = `✓ ${fname}`;
+        document.getElementById('wordBtn').classList.add('success');
+        localStorage.setItem(KEY_WORD_NAME, fname);
+        localStorage.setItem(KEY_WORD_B64, b64);
+        updateColPreview();
+        checkReady();
+      });
+    });
+  }).catch(e => showError('Word parse: '+e.message));
+}
+
+// ── Build CSS from Word XML ──
+function buildStyleTag(docXml) {
+  let css = '';
+  try {
+    if(!docXml) return '';
+    const doc = new DOMParser().parseFromString(docXml, 'text/xml');
+    const rows = doc.querySelectorAll('tr');
+    rows.forEach((row, ri) => {
+      row.querySelectorAll('tc').forEach((cell, ci) => {
+        const shd = cell.querySelector('shd');
+        if(shd) {
+          const fill = shd.getAttribute('w:fill');
+          if(fill && fill !== 'auto' && /^[0-9A-Fa-f]{6}$/.test(fill)
+             && fill.toUpperCase() !== 'FFFFFF') {
+            css += `.doc-page table tr:nth-child(${ri+1}) td:nth-child(${ci+1}),`;
+            css += `.doc-page table tr:nth-child(${ri+1}) th:nth-child(${ci+1})`;
+            css += `{ background-color:#${fill} !important; }\n`;
+          }
+        }
+        // Text color
+        cell.querySelectorAll('color').forEach(c => {
+          const val = c.getAttribute('w:val');
+          if(val && val !== 'auto' && /^[0-9A-Fa-f]{6}$/.test(val)) {
+            css += `.doc-page table tr:nth-child(${ri+1}) td:nth-child(${ci+1})`;
+            css += `{ color:#${val} !important; }\n`;
+          }
+        });
+      });
+    });
+  } catch(e){ console.log('CSS build:', e); }
+  return css ? `<style>${css}</style>` : '';
+}
+
+// ── Apply row data to template ──
+function applyRow(row) {
+  let html = wordHtml;
+  excelColumns.forEach(col => {
+    const val = escHtml(String(row[col] !== undefined ? row[col] : ''));
+    html = html.replace(new RegExp('\\{'+escapeRegex(col)+'\\}','gi'), val);
+  });
+  return html;
+}
+
+// ── Preview Single Row ──
+function previewSingle() {
+  const idx = parseInt(document.getElementById('rowSelect').value);
+  if(isNaN(idx) || !excelData[idx]) return;
+  const row    = excelData[idx];
+  const keyVal = String(row[excelColumns[0]] || (idx+1));
+  const html   = applyRow(row);
+
+  const frame = document.getElementById('modalFrame');
+  frame.innerHTML = '';
+
+  const page = document.createElement('div');
+  page.className = 'doc-page';
+  page.innerHTML = wordStyleHtml + html;
+  frame.appendChild(page);
+
+  document.getElementById('modalTitle').textContent = `Preview: ${keyVal}`;
+  document.getElementById('previewModal').classList.add('open');
+}
+
+// ── Apply ALL rows → all pages in one view ──
+function applyAll() {
+  if(!excelData.length || !wordHtml) return;
+
+  const frame = document.getElementById('modalFrame');
+  frame.innerHTML = '';
+
+  const total = excelData.length;
+
+  // Build all pages
+  excelData.forEach((row, i) => {
+    const keyVal = String(row[excelColumns[0]] || (i+1));
+    const html   = applyRow(row);
+
+    const page = document.createElement('div');
+    page.className = 'doc-page';
+
+    // Page label (hidden during print)
+    const label = document.createElement('div');
+    label.className = 'page-label';
+    label.textContent = `Page ${i+1} of ${total} — ${keyVal}`;
+    page.appendChild(label);
+
+    const content = document.createElement('div');
+    content.innerHTML = wordStyleHtml + html;
+    page.appendChild(content);
+
+    frame.appendChild(page);
+  });
+
+  document.getElementById('modalTitle').textContent =
+    `All ${total} documents — ready to print`;
+  document.getElementById('previewModal').classList.add('open');
+}
+
+// ── Print → System Print Dialog → Save as PDF ──
+function printAll() {
+  window.print();
+}
+
+function closeModal() {
+  document.getElementById('previewModal').classList.remove('open');
+  document.getElementById('modalFrame').innerHTML = '';
+}
+
+// ── Column Preview ──
+function updateColPreview() {
+  if(!excelColumns.length) return;
+  const wrap = document.getElementById('colTags');
+  wrap.innerHTML = '';
+  let matched = 0;
+  excelColumns.forEach(col => {
+    const inWord = wordHtml &&
+      new RegExp('\\{'+escapeRegex(col)+'\\}','i').test(wordHtml);
+    if(inWord) matched++;
+    const tag = document.createElement('span');
+    tag.className = 'col-tag'+(inWord?' matched':'');
+    tag.textContent = `{${col}}`;
+    wrap.appendChild(tag);
+  });
+  document.getElementById('colCard').style.display = 'block';
+  if(wordHtml) {
+    document.getElementById('matchInfo').textContent =
+      `${matched} of ${excelColumns.length} columns matched in template.`;
+  }
+}
+
+// ── Check Ready ──
+function checkReady() {
+  const ok = excelData.length > 0 && wordHtml;
+  document.getElementById('applyAllBtn').disabled = !ok;
+  const info = document.getElementById('readyInfo');
+  if(ok) {
+    info.textContent = `✓ Ready — ${excelData.length} rows loaded.`;
+    info.className = 'info ready';
+    document.getElementById('singleSection').style.display = 'block';
+    const sel = document.getElementById('rowSelect');
+    sel.innerHTML = '';
+    excelData.forEach((row, i) => {
+      const opt = document.createElement('option');
+      opt.value = i;
+      opt.textContent = `Row ${i+1}: ${String(row[excelColumns[0]]||'')}`;
+      sel.appendChild(opt);
+    });
+  }
+}
+
+// ── Restore ──
+function restoreSession() {
+  const eB64 = localStorage.getItem(KEY_EXCEL_B64);
+  const eN   = localStorage.getItem(KEY_EXCEL_NAME);
+  const wB64 = localStorage.getItem(KEY_WORD_B64);
+  const wN   = localStorage.getItem(KEY_WORD_NAME);
+  let restored = false;
+  if(eB64 && eN){ parseExcel(eB64, eN); restored=true; }
+  if(wB64 && wN){ parseWord(wB64, wN);  restored=true; }
+  if(restored) document.getElementById('sessionBanner').style.display='block';
+}
+
+// ── Wipe ──
+function confirmWipe(){ if(confirm('Delete all saved data?')) wipeAll(); }
+function wipeAll() {
+  localStorage.clear();
+  excelData=[]; excelColumns=[]; wordHtml=''; wordStyleHtml='';
+  ['excelName','wordName'].forEach(id =>
+    document.getElementById(id).textContent='No file selected');
+  ['excelBtn','wordBtn'].forEach(id =>
+    document.getElementById(id).classList.remove('success'));
+  ['colCard','sessionBanner','errorBox','singleSection'].forEach(id =>
+    document.getElementById(id).style.display='none');
+  document.getElementById('applyAllBtn').disabled=true;
+  const info=document.getElementById('readyInfo');
+  info.textContent='Upload both files to begin.';
+  info.className='info';
+  if(typeof AppBridge!=='undefined') AppBridge.showToast('All data wiped.');
+}
+
+// ── Helpers ──
+function showError(msg){
+  const b=document.getElementById('errorBox');
+  b.textContent='⚠ '+msg; b.style.display='block';
+}
+function escHtml(s){
+  return String(s||'')
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;');
+}
+function sanitize(s){ return String(s).replace(/[^a-zA-Z0-9_\-]/g,'_').substring(0,40); }
+function escapeRegex(s){ return s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'); }
+</script>
+</body>
+</html>
